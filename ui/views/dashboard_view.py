@@ -51,6 +51,16 @@ def _color_estado(estado: str) -> str:
     }.get(estado, ft.Colors.BLUE_GREY_700)
 
 
+def _resumen_picks(picks: list[dict[str, Any]]) -> dict[str, Any]:
+    w = sum(1 for p in picks if p.get("estado") == "W")
+    l = sum(1 for p in picks if p.get("estado") == "L")
+    push = sum(1 for p in picks if p.get("estado") == "push")
+    pend = sum(1 for p in picks if p.get("estado", "pendiente") == "pendiente")
+    resueltos = w + l
+    pct = (w / resueltos * 100.0) if resueltos > 0 else None
+    return {"w": w, "l": l, "push": push, "pend": pend, "pct": pct}
+
+
 def _pad(horizontal: float = 0, vertical: float = 0) -> Any:
     padding_cls = getattr(ft, "Padding", None)
     if padding_cls is not None and hasattr(padding_cls, "symmetric"):
@@ -80,12 +90,59 @@ def build_dashboard_view(page: ft.Page, state: AppState) -> ft.Control:
     linea_goles_input = ft.TextField(label="Línea goles", width=120)
     linea_tiros_input = ft.TextField(label="Línea tiros puerta", width=140)
     linea_tarjetas_input = ft.TextField(label="Línea tarjetas", width=130)
+    estadisticas_partido_texto = ft.Text(
+        "Partido · W: 0 | L: 0 | Push: 0 | Pend: 0 | Acierto: -",
+        weight=ft.FontWeight.W_600,
+    )
+    estadisticas_global_texto = ft.Text(
+        "Global · W: 0 | L: 0 | Push: 0 | Pend: 0 | Acierto: -",
+        size=12,
+        color=ft.Colors.ON_SURFACE_VARIANT,
+    )
+
+    def _obtener_picks_globales() -> list[dict[str, Any]]:
+        repo = getattr(state, "repo", None)
+        if repo is not None:
+            listar_todos = getattr(repo, "listar_todos_los_picks", None)
+            if callable(listar_todos):
+                try:
+                    datos = listar_todos()
+                    if isinstance(datos, list):
+                        return datos
+                except Exception:
+                    pass
+
+            listar_partido = getattr(repo, "listar_picks_por_partido", None)
+            if callable(listar_partido) and getattr(state, "partidos", None):
+                acumulado: list[dict[str, Any]] = []
+                for p in state.partidos:
+                    mid = p.get("match_id")
+                    if not mid:
+                        continue
+                    try:
+                        picks_p = listar_partido(mid)
+                        if isinstance(picks_p, list):
+                            acumulado.extend(picks_p)
+                    except Exception:
+                        pass
+                if acumulado:
+                    return acumulado
+
+        return list(state.picks_actuales or [])
+
+    def _actualizar_estadisticas_globales() -> None:
+        st_g = _resumen_picks(_obtener_picks_globales())
+        pct_g_txt = f"{st_g['pct']:.1f}%" if st_g["pct"] is not None else "-"
+        estadisticas_global_texto.value = (
+            f"Global · W: {st_g['w']} | L: {st_g['l']} | Push: {st_g['push']} | "
+            f"Pend: {st_g['pend']} | Acierto: {pct_g_txt}"
+        )
 
     def _on_cambiar_estado(pick_id: int, match_id: str, nuevo_estado: str) -> None:
         state.cambiar_estado_pick(pick_id, match_id, nuevo_estado)
         refrescar_picks()
 
-    def refrescar_picks() -> None:
+    def _poblar_picks() -> None:
         panel_picks.controls.clear()
         resumen_mercados.controls.clear()
         partido = state.partido_actual
@@ -95,7 +152,10 @@ def build_dashboard_view(page: ft.Page, state: AppState) -> ft.Control:
             linea_goles_input.value = ""
             linea_tiros_input.value = ""
             linea_tarjetas_input.value = ""
-            page.update()
+            estadisticas_partido_texto.value = (
+                "Partido · W: 0 | L: 0 | Push: 0 | Pend: 0 | Acierto: -"
+            )
+            _actualizar_estadisticas_globales()
             return
 
         match_id = partido["match_id"]
@@ -118,6 +178,13 @@ def build_dashboard_view(page: ft.Page, state: AppState) -> ft.Control:
         linea_tarjetas_input.value = (
             "" if partido.get("linea_tarjetas") is None else str(partido["linea_tarjetas"])
         )
+        st = _resumen_picks(state.picks_actuales)
+        pct_txt = f"{st['pct']:.1f}%" if st["pct"] is not None else "-"
+        estadisticas_partido_texto.value = (
+            f"Partido · W: {st['w']} | L: {st['l']} | Push: {st['push']} | "
+            f"Pend: {st['pend']} | Acierto: {pct_txt}"
+        )
+        _actualizar_estadisticas_globales()
 
         # Resumen de proyecciones por mercado (aunque aún no haya picks guardados)
         for mercado, col_linea in MERCADO_A_COLUMNA_PARTIDO.items():
@@ -226,9 +293,13 @@ def build_dashboard_view(page: ft.Page, state: AppState) -> ft.Control:
                         )
                     )
                 )
-        page.update()
 
-    def refrescar_partidos() -> None:
+    def refrescar_picks() -> None:
+        _poblar_picks()
+        if page.controls:
+            page.update()
+
+    def _poblar_partidos() -> None:
         lista_partidos.controls.clear()
         activo_id = (
             state.partido_actual.get("match_id")
@@ -259,6 +330,9 @@ def build_dashboard_view(page: ft.Page, state: AppState) -> ft.Control:
                         on_click=_seleccionar(mid),
                     )
                 )
+
+    def refrescar_partidos() -> None:
+        _poblar_partidos()
         if page.controls:
             page.update()
 
@@ -281,7 +355,8 @@ def build_dashboard_view(page: ft.Page, state: AppState) -> ft.Control:
             tarjetas = _parse_opt_float(linea_tarjetas_input.value or "")
         except ValueError:
             resumen_texto.value = "Revisa las líneas: usa números válidos (ej. 2.5)."
-            page.update()
+            if page.controls:
+                page.update()
             return
 
         state.actualizar_lineas_y_recalcular(
@@ -304,11 +379,13 @@ def build_dashboard_view(page: ft.Page, state: AppState) -> ft.Control:
         ruta = ruta_raw.strip().strip('"')
         if not ruta:
             resumen_texto.value = "Indica o selecciona un archivo .xlsx."
-            page.update()
+            if page.controls:
+                page.update()
             return
         if not Path(ruta).exists():
             resumen_texto.value = f"No se encontró el archivo: {ruta}"
-            page.update()
+            if page.controls:
+                page.update()
             return
 
         res = state.importar_y_refrescar(ruta)
@@ -383,16 +460,18 @@ def build_dashboard_view(page: ft.Page, state: AppState) -> ft.Control:
                 ),
                 ft.Divider(height=1),
                 ft.Text("Picks del partido", size=16, weight=ft.FontWeight.BOLD),
+                estadisticas_partido_texto,
+                estadisticas_global_texto,
                 panel_picks,
             ],
         ),
     )
 
-    refrescar_partidos()
+    _poblar_partidos()
     if state.partidos and state.partido_actual is None:
         state.seleccionar_partido(state.partidos[0]["match_id"])
-        refrescar_partidos()
-    refrescar_picks()
+        _poblar_partidos()
+    _poblar_picks()
 
     return ft.Column(
         expand=True,

@@ -45,12 +45,32 @@ class AppState:
             "(esperado: crear_pick / insertar_pick / guardar_pick / upsert_pick)."
         )
 
+    def obtener_picks_globales(self) -> list[dict[str, Any]]:
+        listar_todos = getattr(self.repo, "listar_todos_los_picks", None)
+        if callable(listar_todos):
+            return list(listar_todos())
+
+        acumulado: list[dict[str, Any]] = []
+        for partido in self.partidos:
+            mid = partido.get("match_id")
+            if mid:
+                acumulado.extend(self.repo.listar_picks_por_partido(mid))
+        return acumulado
+
     def importar_y_refrescar(self, ruta_excel: str | Path) -> ResultadoImportacion:
         resultado = importar_excel_partidos(ruta_excel, self.repo, recalcular=True)
         self.ultimo_resultado = resultado
         self.cargar_partidos()
+
         if resultado.match_ids:
             self.seleccionar_partido(resultado.match_ids[0])
+        elif self.partidos:
+            self.seleccionar_partido(self.partidos[0]["match_id"])
+        else:
+            self.partido_actual = None
+            self.estadisticas_actuales = []
+            self.picks_actuales = []
+
         self.mensaje = (
             f"Importados: {resultado.partidos_importados} partidos, "
             f"{resultado.estadisticas_importadas} stats, "

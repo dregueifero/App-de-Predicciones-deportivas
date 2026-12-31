@@ -22,23 +22,36 @@ def recalcular_picks_partido(
             continue
 
         nuevo_pick = recalcular_pick(pick, partido, estadisticas)
-        cambio_proyeccion = (
-            nuevo_pick.get("linea"),
-            nuevo_pick.get("valor_proyectado"),
-            nuevo_pick.get("confianza"),
-        ) != (
+        comparacion_actual = (
+            pick.get("seleccion"),
             pick.get("linea"),
             pick.get("valor_proyectado"),
             pick.get("confianza"),
         )
+        comparacion_nueva = (
+            nuevo_pick.get("seleccion", pick.get("seleccion")),
+            nuevo_pick.get("linea"),
+            nuevo_pick.get("valor_proyectado"),
+            nuevo_pick.get("confianza"),
+        )
 
-        if cambio_proyeccion:
-            repo.actualizar_pick_proyeccion(
-                pick_id=pick["id"],
-                linea=nuevo_pick["linea"],
-                valor_proyectado=nuevo_pick["valor_proyectado"],
-                confianza=nuevo_pick["confianza"],
-            )
+        if comparacion_nueva != comparacion_actual:
+            actualizar_recalculado = getattr(repo, "actualizar_pick_recalculado", None)
+            if callable(actualizar_recalculado):
+                actualizar_recalculado(
+                    pick_id=pick["id"],
+                    seleccion=nuevo_pick.get("seleccion", pick.get("seleccion", "")),
+                    linea=nuevo_pick["linea"],
+                    valor_proyectado=nuevo_pick["valor_proyectado"],
+                    confianza=nuevo_pick["confianza"],
+                )
+            else:
+                repo.actualizar_pick_proyeccion(
+                    pick_id=pick["id"],
+                    linea=nuevo_pick["linea"],
+                    valor_proyectado=nuevo_pick["valor_proyectado"],
+                    confianza=nuevo_pick["confianza"],
+                )
             actualizados.append(nuevo_pick)
 
     return actualizados

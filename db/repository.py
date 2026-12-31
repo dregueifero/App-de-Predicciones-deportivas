@@ -137,6 +137,13 @@ class MatchRepository:
             ).fetchall()
         return [dict(fila) for fila in filas]
 
+    def listar_todos_los_picks(self) -> list[dict[str, Any]]:
+        with contextlib.closing(self._connect()) as conn:
+            filas = conn.execute(
+                "SELECT * FROM picks ORDER BY match_id ASC, id ASC"
+            ).fetchall()
+        return [dict(fila) for fila in filas]
+
     def actualizar_pick_proyeccion(
         self,
         pick_id: int,
@@ -155,6 +162,25 @@ class MatchRepository:
                     (linea, valor_proyectado, confianza, pick_id),
                 )
 
+    def actualizar_pick_recalculado(
+        self,
+        pick_id: int,
+        seleccion: str,
+        linea: float,
+        valor_proyectado: float | None,
+        confianza: float | None,
+    ) -> None:
+        with contextlib.closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE picks
+                    SET seleccion = ?, linea = ?, valor_proyectado = ?, confianza = ?
+                    WHERE id = ?
+                    """,
+                    (seleccion, linea, valor_proyectado, confianza, pick_id),
+                )
+
     def actualizar_estado_pick(self, pick_id: int, estado: str) -> None:
         with contextlib.closing(self._connect()) as conn:
             with conn:
@@ -170,6 +196,7 @@ class MatchRepository:
                     "DELETE FROM partidos WHERE match_id = ?",
                     (match_id,),
                 )
+
     def listar_estadisticas_por_partido(self, match_id: str) -> list[dict[str, Any]]:
         with contextlib.closing(self._connect()) as conn:
             filas = conn.execute(
